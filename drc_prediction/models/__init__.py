@@ -2,6 +2,5 @@
 
 from .routenet import RouteNet
 from .routenet_groupnorm import RouteNetGroupNorm
-from .uroute import URouteNet
 
-__all__ = ['RouteNet', 'RouteNetGroupNorm', 'URouteNet']
+__all__ = ['RouteNet', 'RouteNetGroupNorm']

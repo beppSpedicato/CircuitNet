@@ -1,7 +1,5 @@
 # Copyright 2022 CircuitNet. All rights reserved.
 
-from __future__ import annotations
-
 import os.path as osp
 import copy
 import re
@@ -26,56 +24,6 @@ def extract_design_name(file_path: str) -> Optional[str]:
     if match:
         return match.group('design')
     return None
-
-
-def extract_task_key(file_path: str) -> tuple[str, str]:
-    """Extract a ``(tech_node, design_name)`` task key from a CircuitNet sample path.
-
-    Supported naming formats:
-    - N14-style (``'_'`` in stem): ``('N14', <design>)``
-    - N28-style (matches ``_N28_DESIGN_RE``): ``('N28', <design>)``
-    - Fallback: ``('UNKNOWN', <stem>)``
-    """
-    stem = osp.splitext(osp.basename(file_path))[0]
-    if '_' in stem:
-        return ('N14', stem.split('_', 1)[0])
-    match = _N28_DESIGN_RE.match(stem)
-    if match:
-        return ('N28', match.group('design'))
-    return ('UNKNOWN', stem)
-
-
-def load_feature_label_pair(feature_path: str, label_path: str) -> tuple[np.ndarray, np.ndarray]:
-    """Load a CircuitNet DRC feature/label pair as contiguous CHW float32 arrays.
-
-    Handles feature maps in HWC ``(H, W, C)`` layout (and 2D ``(H, W)`` fallback)
-    and labels in 2D ``(H, W)``, HWC ``(H, W, 1)``, or CHW ``(1, H, W)`` layouts.
-    """
-    feature = np.load(feature_path)
-    if feature.ndim == 3:
-        feature = feature.transpose(2, 0, 1)
-    elif feature.ndim == 2:
-        feature = feature[np.newaxis, ...]
-    else:
-        raise ValueError(
-            f"Unexpected feature shape {feature.shape} for '{feature_path}'"
-        )
-    feature = np.ascontiguousarray(feature, dtype=np.float32)
-
-    label = np.load(label_path)
-    if label.ndim == 2:
-        label = label[np.newaxis, ...]
-    elif label.ndim == 3 and label.shape[2] == 1:
-        label = label.transpose(2, 0, 1)
-    elif label.ndim == 3 and label.shape[0] == 1:
-        pass
-    else:
-        raise ValueError(
-            f"Unexpected label shape {label.shape} for '{label_path}'"
-        )
-    label = np.ascontiguousarray(label, dtype=np.float32)
-
-    return feature, label
 
 
 class DRCDataset(object):
@@ -118,7 +66,8 @@ class DRCDataset(object):
     def prepare_data(self, idx):
         results = copy.deepcopy(self.data_infos[idx])
 
-        feature, label = load_feature_label_pair(results['feature_path'], results['label_path'])
+        feature = np.load(results['feature_path']).transpose(2, 0, 1).astype(np.float32)
+        label = np.load(results['label_path']).transpose(2, 0, 1).astype(np.float32)
 
         return feature, label, results['label_path']
 

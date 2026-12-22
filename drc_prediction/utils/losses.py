@@ -11,38 +11,15 @@ import utils.losses as losses
 
 def build_loss(opt):
     loss_type = opt.pop('loss_type')
-    loss_weight = float(opt.get('loss_weight', 100.0))
     if loss_type == 'BiasedMSELoss':
         return losses.__dict__[loss_type](
             s=float(opt.get('biased_loss_s', 1.0)),
             b=float(opt.get('biased_loss_b', 0.0)),
-            loss_weight=loss_weight,
-            reduction=opt.get('reduction', 'mean'),
-            sample_wise=bool(opt.get('sample_wise', False)),
-        )
-    if loss_type in ('MSELoss', 'L1Loss'):
-        return losses.__dict__[loss_type](
-            loss_weight=loss_weight,
+            loss_weight=float(opt.get('loss_weight', 100.0)),
             reduction=opt.get('reduction', 'mean'),
             sample_wise=bool(opt.get('sample_wise', False)),
         )
     return losses.__dict__[loss_type]()
-
-
-def compute_per_sample_loss(loss_fn, pred, target):
-    """Compute per-sample loss tensor of shape ``[B]`` for episodic meta-learning."""
-    loss_weight = float(getattr(loss_fn, 'loss_weight', 1.0))
-    if isinstance(loss_fn, BiasedMSELoss):
-        sq_err = F.mse_loss(pred, target, reduction='none')
-        bias_weight = 1.0 / (1.0 + torch.exp(loss_fn.s * (loss_fn.b - target)))
-        weighted = (sq_err * bias_weight).sum(dim=(1, 2, 3))
-        denom = bias_weight.sum(dim=(1, 2, 3)) + 1e-12
-        return loss_weight * (weighted / denom)
-    if isinstance(loss_fn, L1Loss):
-        return loss_weight * F.l1_loss(pred, target, reduction='none').mean(dim=(1, 2, 3))
-    if isinstance(loss_fn, MSELoss):
-        return loss_weight * F.mse_loss(pred, target, reduction='none').mean(dim=(1, 2, 3))
-    return F.mse_loss(pred, target, reduction='none').mean(dim=(1, 2, 3))
 
 __all__ = ['L1Loss', 'MSELoss', 'BiasedMSELoss']
 

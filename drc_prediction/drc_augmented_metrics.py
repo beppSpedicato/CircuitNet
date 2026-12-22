@@ -9,7 +9,7 @@ import torch
 from aim import Run
 from tqdm import tqdm
 
-from datasets.build_dataset import build_dataset, build_uroute_test_loaders
+from datasets.build_dataset import build_dataset
 from utils.metrics import build_metric
 from models.build_model import build_model
 
@@ -25,29 +25,19 @@ def evaluate(CFG):
     if CFG.get('tag'):
         run.add_tag(CFG.tag)
     CFG = dict(CFG)
-    is_uroute = (CFG.get('model_type') == 'URouteNet')
 
     CFG['ann_file'] = CFG['ann_file_test']
     CFG['test_mode'] = True
     label_scale = float(CFG.get('label_scale', 200))
 
     print('===> Loading datasets')
-    if is_uroute:
-        _, dataset, split_summary = build_uroute_test_loaders(CFG)
-        print(f"===> URoute split summary: {split_summary}")
-    else:
-        dataset = build_dataset(CFG)
+    dataset = build_dataset(CFG)
 
     print('===> Building model')
     model = build_model(dict(CFG))
-    use_cpu = bool(CFG.get('cpu', False))
-    if not use_cpu:
-        gpu_id = CFG.get('gpu', 0)
-        torch.cuda.set_device(gpu_id)
-        device = torch.device(f'cuda:{gpu_id}')
-        model = model.to(device)
-    else:
-        device = torch.device('cpu')
+    if not CFG.get('cpu', False):
+        torch.cuda.set_device(CFG.get('gpu', 0))
+        model = model.cuda()
 
     # Build metrics
     metrics = {k: build_metric(k) for k in METRICS}
@@ -59,19 +49,13 @@ def evaluate(CFG):
     rows = []
     with torch.no_grad():
         with tqdm(total=len(dataset)) as bar:
-            for batch in dataset:
-                if is_uroute:
-                    query_x, query_y, support_x, support_y, _task_key, label_path = batch
-                    query_x = query_x.to(device)
-                    target = query_y.to(device)
-                    support_x = support_x.to(device)
-                    support_y = support_y.to(device)
-                    prediction = model(query_x, support_x, support_y)
+            for feature, label, label_path in dataset:
+                if CFG.get('cpu', False):
+                    input, target = feature, label
                 else:
-                    feature, label, label_path = batch
-                    input = feature.to(device)
-                    target = label.to(device)
-                    prediction = model(input)
+                    input, target = feature.cuda(), label.cuda()
+
+                prediction = model(input)
 
                 row = {
                     'sample': osp.splitext(osp.basename(label_path[0]))[0],

@@ -6,15 +6,15 @@ import argparse
 import os
 import os.path as osp
 import sys
+import json
 import hydra
 import omegaconf
 import numpy as np
 
 from tqdm import tqdm
 from aim import Run
-from datasets.build_dataset import build_dataset, build_uroute_test_loaders
+from datasets.build_dataset import build_dataset
 from utils.metrics import build_metric, build_roc_prc_metric
-from models import URouteNet
 from models.build_model import build_model
 import torch
 import pandas as pd
@@ -69,80 +69,59 @@ def test(CFG):
         print(f"===> Filtering test dataset for design: {design_name_target}")
         print(f"===> Output save_path: {CFG['save_path']}")
 
-    print('===> Building model')
-    # Initialize model parameters and load pretrained checkpoint
-    model = build_model(dict(CFG))
-    use_cpu = bool(CFG.get('cpu', False))
-    if use_cpu:
-        device = torch.device('cpu')
-    else:
-        gpu_id = CFG.get('gpu', 0)
-        torch.cuda.set_device(gpu_id)
-        device = torch.device(f'cuda:{gpu_id}')
-    model = model.to(device)
-    model.eval()
-    is_uroute = isinstance(model, URouteNet)
-
     print('===> Loading datasets')
-    if is_uroute:
-        run.add_tag('URouteNet')
-        test_opt = dict(CFG)
-        test_opt.setdefault('test_calib_ratio', 0.0)
-        _, dataset, split_summary = build_uroute_test_loaders(test_opt)
-        print(f"===> URoute split summary: {split_summary}")
-    else:
-        dataset = build_dataset(CFG)
+    # Initialize dataset
+    dataset = build_dataset(CFG)
+
+    print('===> Building model')
+    # Initialize model parameters
+    model = build_model(CFG)
+    if not CFG.get('cpu', False):
+        torch.cuda.set_device(CFG.get('gpu', 0))
+        model = model.cuda()
 
     # Build metrics
     metrics = {k:build_metric(k) for k in CFG['eval_metric']}
     avg_metrics = {k:0 for k in CFG['eval_metric']}
 
     count = 0
-    with torch.no_grad():
-        with tqdm(total=len(dataset)) as bar:
-            for batch in dataset:
-                if is_uroute:
-                    query_x, query_y, support_x, support_y, _task_key, label_path = batch
-                    target = query_y.to(device)
-                    prediction = model(
-                        query_x.to(device),
-                        support_x.to(device),
-                        support_y.to(device),
+    with tqdm(total=len(dataset)) as bar:
+        for feature, label, label_path in dataset:
+            if CFG.get('cpu', False):
+                input, target = feature, label
+            else:
+                input, target = feature.cuda(), label.cuda()
+
+            prediction = model(input)
+            for metric, metric_func in metrics.items():
+                metric_v = metric_func(target.cpu(), prediction.squeeze(1).cpu())
+                if metric_v != 1:
+                    metric_v = float(metric_v)
+                    avg_metrics[metric] += metric_v
+                    # Track per-test metric value as a distribution
+                    run.track(
+                        value=metric_v,
+                        name=f"Test {metric} (dist)",
+                        context={'subset': 'test', 'aggregation': 'distribution'},
                     )
-                else:
-                    feature, label, label_path = batch
-                    target = label.to(device)
-                    prediction = model(feature.to(device))
 
-                for metric, metric_func in metrics.items():
-                    metric_v = metric_func(target.cpu(), prediction.squeeze(1).cpu())
-                    if metric_v != 1:
-                        metric_v = float(metric_v)
-                        avg_metrics[metric] += metric_v
-                        # Track per-test metric value as a distribution
-                        run.track(
-                            value=metric_v,
-                            name=f"Test {metric} (dist)",
-                            context={'subset': 'test', 'aggregation': 'distribution'},
-                        )
+            if CFG['plot_roc']:
+                save_path = osp.join(CFG['save_path'], 'test_result')
+                if not os.path.exists(save_path):
+                    os.makedirs(save_path)
+                file_name = osp.splitext(osp.basename(label_path[0]))[0]
+                save_path = osp.join(save_path, f'{file_name}.npy')
+                output_final = prediction.float().detach().cpu().numpy()
+                np.save(save_path, output_final)
+                count +=1
 
-                if CFG.get('plot_roc', False):
-                    save_path = osp.join(CFG['save_path'], 'test_result')
-                    if not os.path.exists(save_path):
-                        os.makedirs(save_path)
-                    file_name = osp.splitext(osp.basename(label_path[0]))[0]
-                    save_path = osp.join(save_path, f'{file_name}.npy')
-                    output_final = prediction.float().detach().cpu().numpy()
-                    np.save(save_path, output_final)
-                    count += 1
-
-                bar.update(1)
+            bar.update(1)
     
     for metric, avg_metric in avg_metrics.items():
         print("===> Avg. {}: {:.4f}".format(metric, avg_metric / len(dataset)))
 
     # eval roc&prc
-    if CFG.get('plot_roc', False):
+    if CFG['plot_roc']:
         roc_metric, prc_numerator = build_roc_prc_metric(**CFG)
         
 
