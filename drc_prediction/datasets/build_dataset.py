@@ -34,6 +34,7 @@ def build_dataset(opt):
       - dataroot: dataset root
       - test_mode: bool
       - batch_size: int (train only)
+      - design_name_target: str (optional, filter samples to a single design)
 
     Returns:
       - test_mode=True: torch.utils.data.DataLoader

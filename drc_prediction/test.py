@@ -2,10 +2,13 @@
 
 from __future__ import print_function
 
+import argparse
 import os
 import os.path as osp
+import sys
 import json
 import hydra
+import omegaconf
 import numpy as np
 
 from tqdm import tqdm
@@ -16,14 +19,55 @@ from models.build_model import build_model
 import torch
 import pandas as pd
 
+_CLI_DESIGN_NAME_TARGET = None
+
+
+def _parse_specific_design_arg(argv=None):
+    """Parse optional --specific-design CLI flag without interfering with Hydra flags."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument(
+        "--specific-design",
+        dest="design_name_target",
+        default=None,
+        type=str,
+    )
+    args, remaining_argv = parser.parse_known_args(argv)
+    return args.design_name_target, remaining_argv
+
+
+def _apply_specific_design_config(cfg, cli_design_name_target=None):
+    """Resolve design_name_target and route save_path into <save_path>/<design_name>."""
+    design_name_target = (
+        cli_design_name_target
+        if cli_design_name_target is not None
+        else cfg.get('design_name_target', None)
+    )
+    if design_name_target is None:
+        return None
+
+    new_save_path = osp.join(cfg['save_path'], f"{design_name_target}")
+    if omegaconf.OmegaConf.is_config(cfg):
+        with omegaconf.open_dict(cfg):
+            cfg['design_name_target'] = design_name_target
+            cfg['save_path'] = new_save_path
+    else:
+        cfg['design_name_target'] = design_name_target
+        cfg['save_path'] = new_save_path
+    return design_name_target
+
+
 @hydra.main(version_base=None, config_path="./config", config_name="drc_test_correct")
 def test(CFG):
+    design_name_target = _apply_specific_design_config(CFG, _CLI_DESIGN_NAME_TARGET)
     run = Run(experiment="drc_centralized_test_corrected")
     run['hparams'] = CFG
     CFG = dict(CFG)
 
-    CFG['ann_file'] = CFG['ann_file_test'] 
+    CFG['ann_file'] = CFG['ann_file_test']
     CFG['test_mode'] = True
+    if design_name_target is not None:
+        print(f"===> Filtering test dataset for design: {design_name_target}")
+        print(f"===> Output save_path: {CFG['save_path']}")
 
     print('===> Loading datasets')
     # Initialize dataset
@@ -117,4 +161,6 @@ def test(CFG):
 
 
 if __name__ == "__main__":
+    _CLI_DESIGN_NAME_TARGET, _remaining_argv = _parse_specific_design_arg(sys.argv[1:])
+    sys.argv = [sys.argv[0]] + _remaining_argv
     test()
