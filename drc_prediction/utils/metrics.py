@@ -13,7 +13,7 @@ import uuid
 import psutil
 import time
 import csv
-from sklearn.metrics import accuracy_score, roc_curve, confusion_matrix, mean_absolute_error
+from sklearn.metrics import accuracy_score, roc_auc_score, roc_curve, confusion_matrix, mean_absolute_error
 from scipy.interpolate import make_interp_spline
 from functools import partial
 
@@ -471,3 +471,240 @@ def build_roc_prc_metric(threshold=None, dataroot=None, ann_file=None, save_path
     multi_process_score(out_name='roc_prc.csv', threshold=threshold, label_path=os.path.join(dataroot, label_name), save_path=os.path.join('.', save_path))
     
     return roc_prc(save_path)
+
+
+def _binarize_label(y_true, label_threshold):
+    if label_threshold > 0:
+        return y_true >= label_threshold
+    return y_true > 0
+
+
+def _to_numpy(arr):
+    if torch.is_tensor(arr):
+        return arr.detach().float().cpu().numpy()
+    return np.asarray(arr, dtype=np.float32)
+
+
+def _to_metric_tensor(arr):
+    t = arr.detach().float().cpu() if torch.is_tensor(arr) else torch.as_tensor(arr, dtype=torch.float32)
+    while t.dim() < 4:
+        t = t.unsqueeze(0)
+    return t
+
+
+def _confusion_rates(tp, fp, tn, fn):
+    total = tp + fp + tn + fn
+    acc = float((tp + tn) / total) if total > 0 else float('nan')
+    pos = tp + fn
+    tpr_val = float(tp / pos) if pos > 0 else float('nan')
+    f1_denom = 2 * tp + fp + fn
+    f1_val = float((2 * tp) / f1_denom) if f1_denom > 0 else float('nan')
+    return acc, tpr_val, f1_val
+
+
+def _pooled_auc_from_hist(pos_hist, neg_hist):
+    pos_total = float(pos_hist.sum())
+    neg_total = float(neg_hist.sum())
+    if pos_total <= 0.0 or neg_total <= 0.0:
+        return float('nan')
+    # Traverse thresholds from highest score to lowest score
+    tp = np.cumsum(pos_hist[::-1])
+    fp = np.cumsum(neg_hist[::-1])
+    tpr_curve = np.concatenate(([0.0], tp / pos_total))
+    fpr_curve = np.concatenate(([0.0], fp / neg_total))
+    return float(
+        np.sum(0.5 * (tpr_curve[1:] + tpr_curve[:-1]) * (fpr_curve[1:] - fpr_curve[:-1]))
+    )
+
+
+def calibrate_binarization_threshold(preds_and_targets_iter, label_threshold=0.1, num_thresholds=200):
+    """Stream over validation/calibration pairs to find the F1-maximizing threshold.
+
+    Uses O(num_thresholds) memory regardless of dataset size.
+
+    Args:
+        preds_and_targets_iter: Iterable yielding ``(target, pred)`` or ``(target, pred, task_key)``.
+        label_threshold: Ground-truth DRC binarization threshold (uses ``> 0`` if ``<= 0``).
+        num_thresholds: Number of evenly spaced thresholds in ``[0, 1]``.
+
+    Returns:
+        ``(best_threshold, best_f1)``
+    """
+    num_thresholds = int(num_thresholds)
+    thresholds = np.linspace(0.0, 1.0, num_thresholds, dtype=np.float64)
+    # bin k counts scores in [thresholds[k-1], thresholds[k]) with bin 0 < t_0 and bin K >= t_{K-1}
+    pos_hist = np.zeros(num_thresholds + 1, dtype=np.int64)
+    neg_hist = np.zeros(num_thresholds + 1, dtype=np.int64)
+    n_samples = 0
+
+    for item in preds_and_targets_iter:
+        target, pred = item[0], item[1]
+        y_true = _to_numpy(target).reshape(-1)
+        y_pred = np.clip(_to_numpy(pred).reshape(-1), 0.0, 1.0)
+        y_bin = _binarize_label(y_true, label_threshold)
+
+        bins = np.searchsorted(thresholds, y_pred, side='right')
+        if y_bin.any():
+            pos_hist += np.bincount(bins[y_bin], minlength=num_thresholds + 1)
+        if (~y_bin).any():
+            neg_hist += np.bincount(bins[~y_bin], minlength=num_thresholds + 1)
+        n_samples += 1
+
+    if n_samples == 0 or pos_hist.sum() == 0:
+        return 0.5, 0.0
+
+    # Counts with score >= thresholds[i] correspond to bins [i + 1, ..., num_thresholds]
+    tp = np.cumsum(pos_hist[1:][::-1])[::-1]
+    fp = np.cumsum(neg_hist[1:][::-1])[::-1]
+    total_pos = int(pos_hist.sum())
+    fn = total_pos - tp
+
+    denom = 2 * tp + fp + fn
+    f1_scores = np.where(denom > 0, (2.0 * tp) / np.maximum(denom, 1), 0.0)
+    best_idx = int(np.argmax(f1_scores))
+    return float(thresholds[best_idx]), float(f1_scores[best_idx])
+
+
+def compute_uroute_drc_metrics(
+    preds_and_targets_iter,
+    pred_threshold=0.5,
+    label_threshold=0.1,
+    auc_hist_bins=4096,
+):
+    """Compute URoute DRC evaluation metrics: AUC, ACC, TPR, F1, NRMS, SSIM.
+
+    Args:
+        preds_and_targets_iter: Iterable yielding ``(target, pred, task_key)``.
+        pred_threshold: Binarization threshold applied to continuous predictions.
+        label_threshold: Ground-truth DRC binarization threshold (uses ``> 0`` if ``<= 0``).
+        auc_hist_bins: Number of histogram bins used for streaming pooled ROC-AUC.
+
+    Returns:
+        Dictionary with global metrics, counts, and per-task breakdowns.
+    """
+    global_tp = global_fp = global_tn = global_fn = 0
+    global_nrms_sum = 0.0
+    global_nrms_n = 0
+    global_ssim_sum = 0.0
+    global_ssim_n = 0
+    global_auc_sum = 0.0
+    global_auc_n = 0
+    global_pos_hist = np.zeros(auc_hist_bins, dtype=np.int64)
+    global_neg_hist = np.zeros(auc_hist_bins, dtype=np.int64)
+
+    per_task_acc = {}
+
+    def _get_task_state(tk):
+        if tk not in per_task_acc:
+            per_task_acc[tk] = {
+                'tp': 0, 'fp': 0, 'tn': 0, 'fn': 0,
+                'n_samples': 0,
+                'nrms_sum': 0.0, 'nrms_n': 0,
+                'ssim_sum': 0.0, 'ssim_n': 0,
+                'auc_sum': 0.0, 'auc_n': 0,
+                'pos_hist': np.zeros(auc_hist_bins, dtype=np.int64),
+                'neg_hist': np.zeros(auc_hist_bins, dtype=np.int64),
+            }
+        return per_task_acc[tk]
+
+    n_samples = 0
+    hist_edges = (0.0, 1.0)
+
+    for item in preds_and_targets_iter:
+        if len(item) >= 3:
+            target, pred, task_key = item[0], item[1], str(item[2])
+        else:
+            target, pred = item[0], item[1]
+            task_key = 'all'
+
+        t_tensor = _to_metric_tensor(target)
+        p_tensor = _to_metric_tensor(pred)
+        nrms_val = float(nrms(t_tensor, p_tensor))
+        ssim_val = float(ssim(t_tensor, p_tensor))
+
+        y_true = _to_numpy(target).reshape(-1)
+        y_pred = np.clip(_to_numpy(pred).reshape(-1), 0.0, 1.0)
+        y_bin = _binarize_label(y_true, label_threshold)
+        y_hat = y_pred >= pred_threshold
+
+        tp = int(np.sum(y_hat & y_bin))
+        fp = int(np.sum(y_hat & ~y_bin))
+        tn = int(np.sum(~y_hat & ~y_bin))
+        fn = int(np.sum(~y_hat & y_bin))
+
+        st = _get_task_state(task_key)
+        st['tp'] += tp
+        st['fp'] += fp
+        st['tn'] += tn
+        st['fn'] += fn
+        st['n_samples'] += 1
+        global_tp += tp
+        global_fp += fp
+        global_tn += tn
+        global_fn += fn
+        n_samples += 1
+
+        if not np.isnan(nrms_val):
+            global_nrms_sum += nrms_val
+            global_nrms_n += 1
+            st['nrms_sum'] += nrms_val
+            st['nrms_n'] += 1
+
+        if not np.isnan(ssim_val):
+            global_ssim_sum += ssim_val
+            global_ssim_n += 1
+            st['ssim_sum'] += ssim_val
+            st['ssim_n'] += 1
+
+        has_pos = bool(y_bin.any())
+        has_neg = bool((~y_bin).any())
+        if has_pos and has_neg:
+            auc_val = float(roc_auc_score(y_bin, y_pred))
+            global_auc_sum += auc_val
+            global_auc_n += 1
+            st['auc_sum'] += auc_val
+            st['auc_n'] += 1
+
+        if has_pos:
+            h_pos, _ = np.histogram(y_pred[y_bin], bins=auc_hist_bins, range=hist_edges)
+            global_pos_hist += h_pos
+            st['pos_hist'] += h_pos
+        if has_neg:
+            h_neg, _ = np.histogram(y_pred[~y_bin], bins=auc_hist_bins, range=hist_edges)
+            global_neg_hist += h_neg
+            st['neg_hist'] += h_neg
+
+    g_acc, g_tpr, g_f1 = _confusion_rates(global_tp, global_fp, global_tn, global_fn)
+    g_auc_pooled = _pooled_auc_from_hist(global_pos_hist, global_neg_hist)
+
+    per_task_out = {}
+    for tk, st in sorted(per_task_acc.items()):
+        t_acc, t_tpr, t_f1 = _confusion_rates(st['tp'], st['fp'], st['tn'], st['fn'])
+        per_task_out[tk] = {
+            'n_samples': st['n_samples'],
+            'n_auc_valid': st['auc_n'],
+            'AUC': float(st['auc_sum'] / st['auc_n']) if st['auc_n'] > 0 else float('nan'),
+            'AUC_pooled': _pooled_auc_from_hist(st['pos_hist'], st['neg_hist']),
+            'ACC': t_acc,
+            'TPR': t_tpr,
+            'F1': t_f1,
+            'NRMS': float(st['nrms_sum'] / st['nrms_n']) if st['nrms_n'] > 0 else float('nan'),
+            'SSIM': float(st['ssim_sum'] / st['ssim_n']) if st['ssim_n'] > 0 else float('nan'),
+            'confusion': {'tp': st['tp'], 'fp': st['fp'], 'tn': st['tn'], 'fn': st['fn']},
+        }
+
+    return {
+        'n_samples': n_samples,
+        'n_auc_valid': global_auc_n,
+        'pred_threshold': float(pred_threshold),
+        'label_threshold': float(label_threshold),
+        'AUC': float(global_auc_sum / global_auc_n) if global_auc_n > 0 else float('nan'),
+        'AUC_pooled': g_auc_pooled,
+        'ACC': g_acc,
+        'TPR': g_tpr,
+        'F1': g_f1,
+        'NRMS': float(global_nrms_sum / global_nrms_n) if global_nrms_n > 0 else float('nan'),
+        'SSIM': float(global_ssim_sum / global_ssim_n) if global_ssim_n > 0 else float('nan'),
+        'confusion': {'tp': global_tp, 'fp': global_fp, 'tn': global_tn, 'fn': global_fn},
+        'per_task': per_task_out,
+    }
