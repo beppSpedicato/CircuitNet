@@ -94,13 +94,13 @@ def test(CFG):
         valid["tpr"] = valid["tp"] / valid["pos"]
         valid["fpr"] = valid["fp"] / valid["neg"]
         macro = valid.groupby("threshold")[["fpr", "tpr"]].mean()
-        df_filtered = valid[valid["threshold"] == 0.1].copy()
+        df_filtered = valid.copy()
         accuracy = (df_filtered['tp'].sum() + df_filtered['tn'].sum()) / (df_filtered['tp'].sum() + df_filtered['tn'].sum() + df_filtered['fp'].sum() + df_filtered['fn'].sum())
         precision = df_filtered['tp'].sum() / (df_filtered['tp'].sum() + df_filtered['fp'].sum())
 
         print("\n===> AUC of ROC. {:.4f}".format(roc_metric))
         print("===> Precision: {:.4f}".format(precision))
-        print(f"===> Accuracy @ score>={CFG['threshold']}: {accuracy:.4f}")
+        print(f"===> Accuracy @ label>={CFG['threshold']}: {accuracy:.4f}")
         print("===> PRC numerator: {:.4f}".format(prc_numerator))
 
         run.track(accuracy, name='Test Accuracy', context={'subset': 'test'})
