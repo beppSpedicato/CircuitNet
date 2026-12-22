@@ -1,0 +1,22 @@
+gpu: 0
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
+save_path: ./work_dirs/merged_routenet_bs_gn
+max_iters: 200000
+ann_file_train: ./files/train_merged.csv
+model_type: RouteNetGroupNorm
+batch_size: 8
+in_channels: 9
+out_channels: 1
+lr: 0.0002
+weight_decay: 0.0001
+loss_type: BiasedMSELoss
+biased_loss_s: 5
+biased_loss_b: 0.1
+threshold: 0.1
+eval_metric:
+- NRMS
+- SSIM
+save_freq: 20000
+ann_file_test: ./files/test_merged.csv
+plot_roc: true
+seed: 42
