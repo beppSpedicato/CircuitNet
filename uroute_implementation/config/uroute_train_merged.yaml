@@ -1,0 +1,60 @@
+experiment_name: uroute_drc_train
+tag: URoute_IMP_Aug_5shot
+gpu: 0
+cpu: false
+seed: 42
+
+# Point to the remote server's reprocessed 4-channel URoute DRC folder (override via Hydra dataroot=...)
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
+ann_file_train_support: ./files/splits/train_support.csv
+ann_file_train_query: ./files/splits/train_query.csv
+ann_file_train_val: ./files/splits/train_val.csv
+split_summary_path: ./files/splits/split_summary.json
+save_path: ./work_dirs/uroute_imp_aug_5shot
+
+model_type: URoute
+in_channels: 4                # 4-ch URoute features; must match len(feature_channels) if set
+feature_channels: null        # null = all 4 channels; e.g. [1,2,3] with in_channels=3 for Fig. 9 ablations
+out_channels: 1
+base_channels: 64
+num_levels: 4
+support_agg: mean             # mean (shot-invariant) | sum (literal Eq. 13)
+out_activation: none          # none | relu | sigmoid
+downsample_first: false
+
+num_shots: 5
+batch_size: 4                 # 4 episodes x (1 query + 5 support) = 24 images/step
+num_workers: 4
+augment: true
+aug_max_shift_frac: 0.1
+aug_rot90: true
+aug_hflip: true
+aug_vflip: true
+
+sampling_mode: importance     # importance | episodic
+is_gamma: 0.01
+is_history_len: 10
+is_score_mode: rms            # rms (Eq. 15) | mean (Section IV.C text)
+
+max_iters: 40000              # Configurable (e.g., 20000 for Fig. 5 parity or 40000-100000)
+print_freq: 100
+save_freq: 5000
+eval_freq_epochs: 10          # Every 1,000 iters (set 1 for small/synthetic runs)
+task_log_freq: 50
+val_max_samples: null         # null = full d_v (2,856 queries)
+early_stop_patience: null     # null = disabled; int = stop after N evals without improvement
+
+lr: 0.0002
+min_lr: 1.0e-7
+weight_decay: 0.0001
+grad_clip: null
+
+loss_type: MSELoss
+loss_weight: 1.0              # Eq. 17: unweighted MSE (drc_prediction used 100.0)
+biased_loss_s: 5.0
+biased_loss_b: 0.1
+
+eval_metric:
+  - NRMS
+  - SSIM
+threshold: 0.1

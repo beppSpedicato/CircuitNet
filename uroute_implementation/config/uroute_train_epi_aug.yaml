@@ -1,0 +1,9 @@
+# Ablation: Episodic meta-learning + Augmentation (URoute Table III EPI&Aug)
+defaults:
+  - uroute_train_merged
+  - _self_
+
+tag: URoute_EPI_Aug_5shot
+save_path: ./work_dirs/uroute_epi_aug_5shot
+sampling_mode: episodic
+augment: true

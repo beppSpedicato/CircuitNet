@@ -1,0 +1,30 @@
+experiment_name: uroute_drc_augmented_metrics
+tag: URoute_IMP_Aug_5shot
+gpu: 0
+cpu: false
+seed: 42
+
+# Point to the remote server's reprocessed 4-channel URoute DRC folder (override via Hydra dataroot=...)
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
+ann_file_test_support: ./files/splits/test_support.csv
+ann_file_test_query: ./files/splits/test_query.csv
+save_path: ./work_dirs/uroute_imp_aug_5shot
+pretrained: ./work_dirs/uroute_imp_aug_5shot/model_best.pth
+
+model_type: URoute
+in_channels: 4
+feature_channels: null
+out_channels: 1
+base_channels: 64
+num_levels: 4
+support_agg: mean
+out_activation: none
+downsample_first: false
+
+num_shots: 5
+support_mode: per_query
+support_split_id: 0
+num_workers: 2
+
+label_scale: 200  # DRC counts clipped to 200 and divided by 200
+design_name_target: null

@@ -1,0 +1,11 @@
+# Ablation: BiasedMSELoss parity with drc_prediction BS_GN
+defaults:
+  - uroute_train_merged
+  - _self_
+
+tag: URoute_IMP_Aug_BiasedMSE_5shot
+save_path: ./work_dirs/uroute_imp_aug_biased_mse_5shot
+loss_type: BiasedMSELoss
+loss_weight: 100.0
+biased_loss_s: 5.0
+biased_loss_b: 0.1

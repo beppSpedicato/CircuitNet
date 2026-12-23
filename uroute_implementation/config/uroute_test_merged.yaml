@@ -1,0 +1,36 @@
+experiment_name: uroute_drc_test
+tag: URoute_IMP_Aug_5shot
+gpu: 0
+cpu: false
+seed: 42
+
+# Point to the remote server's reprocessed 4-channel URoute DRC folder (override via Hydra dataroot=...)
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
+ann_file_test_support: ./files/splits/test_support.csv
+ann_file_test_query: ./files/splits/test_query.csv
+save_path: ./work_dirs/uroute_imp_aug_5shot
+pretrained: ./work_dirs/uroute_imp_aug_5shot/model_best.pth
+
+model_type: URoute
+in_channels: 4
+feature_channels: null
+out_channels: 1
+base_channels: 64
+num_levels: 4
+support_agg: mean
+out_activation: none
+downsample_first: false
+
+num_shots: 5                  # Configurable 1..7 (URoute Fig. 7)
+support_mode: per_query       # per_query | fixed_subset (Table IV 4-split study)
+support_split_id: 0           # 0..3 when support_mode=fixed_subset
+num_workers: 2
+
+loss_type: MSELoss
+loss_weight: 1.0
+eval_metric:
+  - NRMS
+  - SSIM
+threshold: 0.1
+plot_roc: true
+design_name_target: null

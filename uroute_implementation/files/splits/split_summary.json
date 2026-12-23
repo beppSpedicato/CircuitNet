@@ -1,0 +1,189 @@
+{
+  "params": {
+    "train_csv": "/Users/giuseppespedicato/Desktop/Magi_2/fl_chip_thesis/code_examples/CircuitNet/uroute_implementation/files/train_merged.csv",
+    "test_csv": "/Users/giuseppespedicato/Desktop/Magi_2/fl_chip_thesis/code_examples/CircuitNet/uroute_implementation/files/test_merged.csv",
+    "out_dir": "/Users/giuseppespedicato/Desktop/Magi_2/fl_chip_thesis/code_examples/CircuitNet/uroute_implementation/files/splits",
+    "support_ratio": 0.6,
+    "val_ratio": 0.2,
+    "query_ratio": 0.2,
+    "seed": 42,
+    "min_support_size": 7,
+    "dataroot_checked": false
+  },
+  "train": {
+    "num_designs": 9,
+    "total": 14276,
+    "support": 8567,
+    "val": 2856,
+    "query": 2853,
+    "designs": {
+      "RISCY": {
+        "node": "N14",
+        "total": 3456,
+        "support": 2074,
+        "val": 691,
+        "query": 691,
+        "support_pct": 60.01,
+        "val_pct": 19.99,
+        "query_pct": 19.99
+      },
+      "RISCY-FPU": {
+        "node": "N14",
+        "total": 3456,
+        "support": 2074,
+        "val": 691,
+        "query": 691,
+        "support_pct": 60.01,
+        "val_pct": 19.99,
+        "query_pct": 19.99
+      },
+      "RISCY-FPU-a": {
+        "node": "N28",
+        "total": 1969,
+        "support": 1181,
+        "val": 394,
+        "query": 394,
+        "support_pct": 59.98,
+        "val_pct": 20.01,
+        "query_pct": 20.01
+      },
+      "RISCY-FPU-b": {
+        "node": "N28",
+        "total": 1248,
+        "support": 749,
+        "val": 250,
+        "query": 249,
+        "support_pct": 60.02,
+        "val_pct": 20.03,
+        "query_pct": 19.95
+      },
+      "RISCY-a": {
+        "node": "N28",
+        "total": 2003,
+        "support": 1202,
+        "val": 401,
+        "query": 400,
+        "support_pct": 60.01,
+        "val_pct": 20.02,
+        "query_pct": 19.97
+      },
+      "RISCY-b": {
+        "node": "N28",
+        "total": 1858,
+        "support": 1115,
+        "val": 372,
+        "query": 371,
+        "support_pct": 60.01,
+        "val_pct": 20.02,
+        "query_pct": 19.97
+      },
+      "Vortex-small": {
+        "node": "N14",
+        "total": 96,
+        "support": 58,
+        "val": 19,
+        "query": 19,
+        "support_pct": 60.42,
+        "val_pct": 19.79,
+        "query_pct": 19.79
+      },
+      "nvdla-small": {
+        "node": "N14",
+        "total": 94,
+        "support": 56,
+        "val": 19,
+        "query": 19,
+        "support_pct": 59.57,
+        "val_pct": 20.21,
+        "query_pct": 20.21
+      },
+      "openc910-1": {
+        "node": "N14",
+        "total": 96,
+        "support": 58,
+        "val": 19,
+        "query": 19,
+        "support_pct": 60.42,
+        "val_pct": 19.79,
+        "query_pct": 19.79
+      }
+    }
+  },
+  "test": {
+    "num_designs": 5,
+    "total": 6753,
+    "support": 4052,
+    "val": 1350,
+    "query": 1351,
+    "designs": {
+      "Vortex-large": {
+        "node": "N14",
+        "total": 73,
+        "support": 44,
+        "val": 15,
+        "query": 14,
+        "support_pct": 60.27,
+        "val_pct": 20.55,
+        "query_pct": 19.18
+      },
+      "nvdla-large": {
+        "node": "N14",
+        "total": 60,
+        "support": 36,
+        "val": 12,
+        "query": 12,
+        "support_pct": 60.0,
+        "val_pct": 20.0,
+        "query_pct": 20.0
+      },
+      "zero-riscy": {
+        "node": "N14",
+        "total": 3456,
+        "support": 2074,
+        "val": 691,
+        "query": 691,
+        "support_pct": 60.01,
+        "val_pct": 19.99,
+        "query_pct": 19.99
+      },
+      "zero-riscy-a": {
+        "node": "N28",
+        "total": 2042,
+        "support": 1225,
+        "val": 408,
+        "query": 409,
+        "support_pct": 59.99,
+        "val_pct": 19.98,
+        "query_pct": 20.03
+      },
+      "zero-riscy-b": {
+        "node": "N28",
+        "total": 1122,
+        "support": 673,
+        "val": 224,
+        "query": 225,
+        "support_pct": 59.98,
+        "val_pct": 19.96,
+        "query_pct": 20.05
+      }
+    }
+  },
+  "checks": {
+    "train_test_design_overlap": 0,
+    "train_test_row_overlap": 0
+  },
+  "sha256": {
+    "inputs": {
+      "train_csv": "7e823e72e6badbd975f40adad766d47fb5c8ffa8b8e68d745706347b3d2313ce",
+      "test_csv": "23de21bc77b7c751451639766f8dd93b2a0a0b211918b82a1686c20909a63a4a"
+    },
+    "outputs": {
+      "train_support": "f7f588b5e8d9a2000efce51e1e44c9d0d55990c37414892cf5056c251385ba57",
+      "train_val": "ba9ff5354d7429e15876794544bc3ca934e2c893adf5bc14dfc396f517cecb38",
+      "train_query": "33f7d06f60bf0526b7c2d6926d0a0fd4824f4b014f01ff75907f053b8c0699d2",
+      "test_support": "bb6d39a1c9e4f0dd5d730323bbb514faf4cd047cba9cf6d9d5a455498ff25e12",
+      "test_val": "0e64709841a1056c2256779f80acf0d892987c99f7daaf8cc3db843608890e7c",
+      "test_query": "e09c73db2b3be4fe5606dbb8db8d5de70781309fb9f6620933ae766ae9951cbe"
+    }
+  }
+}

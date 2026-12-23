@@ -1,0 +1,9 @@
+# Ablation: Importance Sampling without Augmentation (URoute Table III IMP)
+defaults:
+  - uroute_train_merged
+  - _self_
+
+tag: URoute_IMP_NoAug_5shot
+save_path: ./work_dirs/uroute_imp_noaug_5shot
+sampling_mode: importance
+augment: false
