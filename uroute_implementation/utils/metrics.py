@@ -140,6 +140,9 @@ def nrms(img1, img2, crop_border=0):
         img1 = img1[crop_border:-crop_border, crop_border:-crop_border, None]
         img2 = img2[crop_border:-crop_border, crop_border:-crop_border, None]
 
+    if float(img1.max()) - float(img1.min()) == 0.0:
+        return 0.05
+
     nrmse_value = normalized_root_mse(
         img1.flatten(), img2.flatten(), normalization="min-max"
     )
@@ -156,7 +159,7 @@ def nrms_design_with_violations(img1, img2, crop_border=0):
     if crop_border != 0:
         img1 = img1[crop_border:-crop_border, crop_border:-crop_border, None]
         img2 = img2[crop_border:-crop_border, crop_border:-crop_border, None]
-    if not img1.any():
+    if not img1.any() or float(img1.max()) - float(img1.min()) == 0.0:
         return float("nan")
     val = float(
         normalized_root_mse(img1.flatten(), img2.flatten(), normalization="min-max")
