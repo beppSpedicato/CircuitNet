@@ -25,6 +25,7 @@ feature_extraction/LEF/circuitnet.lef
 **/multirun/
 
 drc_prediction/outputs/
+uroute_implementation/outputs/
 
 
 **/training_set_N14/

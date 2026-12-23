@@ -5,7 +5,7 @@ cpu: false
 seed: 42
 
 # Point to the remote server's reprocessed 4-channel URoute DRC folder (override via Hydra dataroot=...)
-dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set_uroute/DRC
 ann_file_train_support: ./files/splits/train_support.csv
 ann_file_train_query: ./files/splits/train_query.csv
 ann_file_train_val: ./files/splits/train_val.csv
@@ -16,7 +16,7 @@ model_type: URoute
 in_channels: 4                # 4-ch URoute features; must match len(feature_channels) if set
 feature_channels: null        # null = all 4 channels; e.g. [1,2,3] with in_channels=3 for Fig. 9 ablations
 out_channels: 1
-base_channels: 64
+base_channels: 32
 num_levels: 4
 support_agg: mean             # mean (shot-invariant) | sum (literal Eq. 13)
 out_activation: none          # none | relu | sigmoid
@@ -36,9 +36,9 @@ is_gamma: 0.01
 is_history_len: 10
 is_score_mode: rms            # rms (Eq. 15) | mean (Section IV.C text)
 
-max_iters: 40000              # Configurable (e.g., 20000 for Fig. 5 parity or 40000-100000)
+max_iters: 200000              # Configurable (e.g., 20000 for Fig. 5 parity or 40000-100000)
 print_freq: 100
-save_freq: 5000
+save_freq: 20000
 eval_freq_epochs: 10          # Every 1,000 iters (set 1 for small/synthetic runs)
 task_log_freq: 50
 val_max_samples: null         # null = full d_v (2,856 queries)
