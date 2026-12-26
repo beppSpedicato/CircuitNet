@@ -58,6 +58,20 @@ NODE_RESULT_COLUMNS = [
     "status",
 ]
 
+DESIGN_ON_NODE_RESULT_COLUMNS = [
+    "train_silo",
+    "test_node",
+    "accuracy",
+    "f1",
+    "roc_auc",
+    "nrms",
+    "ssim",
+    "precision",
+    "recall",
+    "checkpoint",
+    "status",
+]
+
 # Regexes matching CircuitNet/create_fed_metadata.py exactly.
 N14_RE = re.compile(
     r"^(?P<design_name>.+?)_freq_(?P<freq_mhz>[^_]+)_mp_(?P<macro_placement>[^_]+)"
@@ -239,6 +253,10 @@ class SiloedConfig:
     @property
     def default_node_results_csv_abs(self) -> str:
         return osp.join(self.results_abs_dir, "siloed_node_test_results.csv")
+
+    @property
+    def default_design_on_node_results_csv_abs(self) -> str:
+        return osp.join(self.results_abs_dir, "siloed_test_by_node_results.csv")
 
     @property
     def train_merged_abs(self) -> str:
@@ -436,6 +454,7 @@ def select_names(
     requested: Optional[Sequence[str]],
     kind: str,
     allow_all_token: bool = False,
+    include_all_by_default: bool = True,
 ) -> List[str]:
     """Validate and preserve deterministic order for requested silo/test target names."""
     available_set = set(available)
@@ -444,7 +463,7 @@ def select_names(
 
     if not requested:
         result = sorted(available)
-        if allow_all_token:
+        if allow_all_token and include_all_by_default:
             result.append(ALL_TEST_TARGET)
         return result
 
