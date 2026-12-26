@@ -24,6 +24,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 SILOED_LEARNING_DIR = osp.dirname(osp.abspath(__file__))
 DRC_PREDICTION_DIR = osp.dirname(SILOED_LEARNING_DIR)
 DEFAULT_TRAINING_REL = "siloed_learning/siloed_training"
+DEFAULT_NODE_TRAINING_REL = "siloed_learning/siloed_training_node"
 DEFAULT_TRAIN_MERGED_REL = "./files/train_merged.csv"
 DEFAULT_TEST_MERGED_REL = "./files/test_merged.csv"
 ALL_TEST_TARGET = "ALL"
@@ -32,6 +33,20 @@ COMPLETED_STATUSES = ("ok", "partial_roc_fallback")
 RESULT_COLUMNS = [
     "train_silo",
     "test_design",
+    "accuracy",
+    "f1",
+    "roc_auc",
+    "nrms",
+    "ssim",
+    "precision",
+    "recall",
+    "checkpoint",
+    "status",
+]
+
+NODE_RESULT_COLUMNS = [
+    "train_node",
+    "test_node",
     "accuracy",
     "f1",
     "roc_auc",
@@ -222,6 +237,10 @@ class SiloedConfig:
         return osp.join(self.results_abs_dir, "siloed_test_results.csv")
 
     @property
+    def default_node_results_csv_abs(self) -> str:
+        return osp.join(self.results_abs_dir, "siloed_node_test_results.csv")
+
+    @property
     def train_merged_abs(self) -> str:
         return _resolve_from_drc_dir(self.train_merged_csv)
 
@@ -234,6 +253,13 @@ class SiloedConfig:
 
     def silo_train_csv_abs(self, design_name: str) -> str:
         return osp.join(self.metadata_abs_dir, f"train_{design_name}.csv")
+
+    def silo_test_csv_rel(self, name: str) -> str:
+        # No leading './' so Hydra CLI overrides and open() from drc_prediction/ work cleanly.
+        return f"{self.metadata_rel_dir}/test_{name}.csv"
+
+    def silo_test_csv_abs(self, name: str) -> str:
+        return osp.join(self.metadata_abs_dir, f"test_{name}.csv")
 
     def silo_run_rel(self, design_name: str) -> str:
         # No leading '/' or './' so train.py's f"./{save_path}/..." works directly.
@@ -323,8 +349,8 @@ def extract_design_name_from_stem(stem: str, src_path: str = "", line_no: int = 
     raise ValueError(f"Unrecognized filename format{location}: stem={stem!r}")
 
 
-def extract_design_name_from_row(line: str, src_path: str = "", line_no: int = 0) -> str:
-    """Parse one headerless two-column annotation CSV row and return its design_name."""
+def _extract_stem_from_row(line: str, src_path: str = "", line_no: int = 0) -> str:
+    """Parse one headerless two-column annotation CSV row and return its validated stem."""
     parts = line.split(",")
     if len(parts) != 2:
         location = f" in {src_path!r} line {line_no}" if src_path else ""
@@ -339,7 +365,30 @@ def extract_design_name_from_row(line: str, src_path: str = "", line_no: int = 0
         raise ValueError(
             f"Feature/label stem mismatch{location}: {feat_stem!r} != {lab_stem!r}"
         )
-    return extract_design_name_from_stem(feat_stem, src_path=src_path, line_no=line_no)
+    return feat_stem
+
+
+def extract_design_name_from_row(line: str, src_path: str = "", line_no: int = 0) -> str:
+    """Parse one headerless two-column annotation CSV row and return its design_name."""
+    stem = _extract_stem_from_row(line, src_path=src_path, line_no=line_no)
+    return extract_design_name_from_stem(stem, src_path=src_path, line_no=line_no)
+
+
+def extract_node_type_from_stem(stem: str, src_path: str = "", line_no: int = 0) -> str:
+    """Extract node type ('N14' or 'N28') from a CircuitNet filename stem."""
+    if N14_RE.match(stem):
+        return "N14"
+    if N28_RE.match(stem):
+        return "N28"
+
+    location = f" in {src_path!r} line {line_no}" if src_path else ""
+    raise ValueError(f"Unrecognized filename format{location}: stem={stem!r}")
+
+
+def extract_node_type_from_row(line: str, src_path: str = "", line_no: int = 0) -> str:
+    """Parse one headerless two-column annotation CSV row and return its node type."""
+    stem = _extract_stem_from_row(line, src_path=src_path, line_no=line_no)
+    return extract_node_type_from_stem(stem, src_path=src_path, line_no=line_no)
 
 
 def discover_designs(csv_path: str) -> Dict[str, List[str]]:
@@ -355,6 +404,26 @@ def discover_designs(csv_path: str) -> Dict[str, List[str]]:
                 continue
             design = extract_design_name_from_row(line, src_path=csv_path, line_no=line_no)
             grouped.setdefault(design, []).append(line)
+
+    if not grouped:
+        raise ValueError(f"No data rows found in {csv_path!r}")
+
+    return {k: grouped[k] for k in sorted(grouped)}
+
+
+def discover_nodes(csv_path: str) -> Dict[str, List[str]]:
+    """Group all non-empty rows of a headerless RouteNet CSV by sorted node type."""
+    if not osp.isfile(csv_path):
+        raise FileNotFoundError(f"Annotation CSV not found: {csv_path}")
+
+    grouped: Dict[str, List[str]] = {}
+    with open(csv_path, "r", encoding="utf-8") as fin:
+        for line_no, raw in enumerate(fin, start=1):
+            line = raw.strip()
+            if not line:
+                continue
+            node = extract_node_type_from_row(line, src_path=csv_path, line_no=line_no)
+            grouped.setdefault(node, []).append(line)
 
     if not grouped:
         raise ValueError(f"No data rows found in {csv_path!r}")
@@ -412,6 +481,57 @@ def write_silo_train_csvs(
             for row in rows:
                 fout.write(f"{row}\n")
         counts[design] = len(rows)
+    return counts
+
+
+def write_node_train_csvs(
+    train_merged_path: str,
+    metadata_dir: str,
+    selected_nodes: Optional[Sequence[str]] = None,
+) -> Dict[str, int]:
+    """Write ``train_<node>.csv`` for each selected node type from ``train_merged.csv``."""
+    grouped = discover_nodes(train_merged_path)
+    chosen = select_names(list(grouped.keys()), selected_nodes, kind="training node(s)")
+
+    os.makedirs(metadata_dir, exist_ok=True)
+    counts: Dict[str, int] = {}
+    for node in chosen:
+        rows = grouped[node]
+        out_path = osp.join(metadata_dir, f"train_{node}.csv")
+        with open(out_path, "w", encoding="utf-8", newline="\n") as fout:
+            for row in rows:
+                fout.write(f"{row}\n")
+        counts[node] = len(rows)
+    return counts
+
+
+def write_node_test_csvs(
+    test_merged_path: str,
+    metadata_dir: str,
+    selected_targets: Optional[Sequence[str]] = None,
+) -> Dict[str, int]:
+    """Write ``test_<node>.csv`` for each selected non-ALL node target from ``test_merged.csv``."""
+    grouped = discover_nodes(test_merged_path)
+    chosen = select_names(
+        list(grouped.keys()),
+        selected_targets,
+        kind="test node target(s)",
+        allow_all_token=True,
+    )
+
+    counts: Dict[str, int] = {}
+    node_targets = [target for target in chosen if target != ALL_TEST_TARGET]
+    if not node_targets:
+        return counts
+
+    os.makedirs(metadata_dir, exist_ok=True)
+    for node in node_targets:
+        rows = grouped[node]
+        out_path = osp.join(metadata_dir, f"test_{node}.csv")
+        with open(out_path, "w", encoding="utf-8", newline="\n") as fout:
+            for row in rows:
+                fout.write(f"{row}\n")
+        counts[node] = len(rows)
     return counts
 
 
@@ -549,6 +669,26 @@ def build_test_command(
     if eval_target == ALL_TEST_TARGET:
         # Route ALL into a sibling directory so rglob("*.npy") never overlaps per-design folders.
         cmd.append(f"save_path={cfg.silo_eval_target_rel(train_design, ALL_TEST_TARGET)}")
+    return cmd
+
+
+def build_node_test_command(
+    python_bin: str,
+    train_node: str,
+    eval_target: str,
+    cfg: SiloedConfig,
+) -> List[str]:
+    """Build subprocess command to test one node silo on a specific node (N14/N28) or ALL."""
+    cmd = [
+        python_bin,
+        "test.py",
+        f"--config-path={cfg.test_config_rel_dir}",
+        f"--config-name={cfg.test_config_name(train_node)}",
+        f"hydra.run.dir={cfg.hydra_test_rel_dir(train_node, eval_target)}",
+        f"save_path={cfg.silo_eval_target_rel(train_node, eval_target)}",
+    ]
+    if eval_target != ALL_TEST_TARGET:
+        cmd.append(f"ann_file_test={cfg.silo_test_csv_rel(eval_target)}")
     return cmd
 
 
@@ -713,6 +853,7 @@ def build_result_record(
     csv_metrics: Optional[Dict[str, Optional[float]]],
     returncode: Optional[int],
     roc_prc_exists: bool,
+    key_columns: Tuple[str, str] = ("train_silo", "test_design"),
 ) -> Dict[str, object]:
     """Combine stdout metrics and roc_prc.csv metrics into a result table record."""
     nrms = stdout_metrics.get("nrms")
@@ -752,8 +893,8 @@ def build_result_record(
         status = f"error_rc_{returncode}"
 
     return {
-        "train_silo": train_design,
-        "test_design": eval_target,
+        key_columns[0]: train_design,
+        key_columns[1]: eval_target,
         "accuracy": accuracy,
         "f1": f1,
         "roc_auc": roc_auc,
@@ -774,9 +915,12 @@ def evaluate_silo_on_target(
     checkpoint_iter: int,
     keep_preds: bool = False,
     dry_run: bool = False,
+    command_builder=None,
+    key_columns: Tuple[str, str] = ("train_silo", "test_design"),
 ) -> Dict[str, object]:
     """Run test.py for one (train_silo, eval_target) pair, parse metrics, and clean up .npy files."""
-    cmd = build_test_command(python_bin, train_design, eval_target, cfg)
+    builder = build_test_command if command_builder is None else command_builder
+    cmd = builder(python_bin, train_design, eval_target, cfg)
     eval_dir = cfg.silo_eval_target_abs(train_design, eval_target)
     roc_prc_path = osp.join(eval_dir, "roc_prc.csv")
     log_path = cfg.test_log_abs_path(train_design, eval_target)
@@ -784,8 +928,8 @@ def evaluate_silo_on_target(
     if dry_run:
         print(f"[DRY-RUN][TEST] {train_design} -> {eval_target}: {' '.join(cmd)}")
         return {
-            "train_silo": train_design,
-            "test_design": eval_target,
+            key_columns[0]: train_design,
+            key_columns[1]: eval_target,
             "accuracy": None,
             "f1": None,
             "roc_auc": None,
@@ -814,6 +958,7 @@ def evaluate_silo_on_target(
         csv_metrics=csv_metrics,
         returncode=rc,
         roc_prc_exists=roc_prc_exists,
+        key_columns=key_columns,
     )
 
     if record["status"] == "partial_roc_fallback":
@@ -840,6 +985,7 @@ def recompute_target_from_artifacts(
     eval_target: str,
     cfg: SiloedConfig,
     checkpoint_iter: int,
+    key_columns: Tuple[str, str] = ("train_silo", "test_design"),
 ) -> Dict[str, object]:
     """Rebuild one result row from existing test log and roc_prc.csv without GPU inference."""
     eval_dir = cfg.silo_eval_target_abs(train_design, eval_target)
@@ -863,6 +1009,7 @@ def recompute_target_from_artifacts(
         csv_metrics=csv_metrics,
         returncode=None,
         roc_prc_exists=roc_prc_exists,
+        key_columns=key_columns,
     )
 
 
@@ -878,28 +1025,37 @@ def _format_cell(value: object) -> str:
     return str(value)
 
 
-def load_results_csv(csv_path: str) -> Dict[Tuple[str, str], Dict[str, str]]:
-    """Load an existing results CSV keyed by (train_silo, test_design)."""
+def load_results_csv(
+    csv_path: str,
+    columns: Sequence[str] = RESULT_COLUMNS,
+) -> Dict[Tuple[str, str], Dict[str, str]]:
+    """Load an existing results CSV keyed by (columns[0], columns[1])."""
     records: Dict[Tuple[str, str], Dict[str, str]] = {}
     if not osp.isfile(csv_path):
         return records
 
+    key0, key1 = columns[0], columns[1]
     with open(csv_path, "r", encoding="utf-8", newline="") as fin:
         reader = csv.DictReader(fin)
         for row in reader:
-            train_silo = (row.get("train_silo") or "").strip()
-            test_design = (row.get("test_design") or "").strip()
-            if not train_silo or not test_design:
+            val0 = (row.get(key0) or "").strip()
+            val1 = (row.get(key1) or "").strip()
+            if not val0 or not val1:
                 continue
-            records[(train_silo, test_design)] = {col: row.get(col, "") for col in RESULT_COLUMNS}
+            records[(val0, val1)] = {col: row.get(col, "") for col in columns}
     return records
 
 
-def upsert_result_row(csv_path: str, row: Dict[str, object]) -> None:
-    """Atomically insert/update one (train_silo, test_design) row in the results CSV."""
-    records = load_results_csv(csv_path)
-    key = (str(row["train_silo"]), str(row["test_design"]))
-    records[key] = {col: _format_cell(row.get(col)) for col in RESULT_COLUMNS}
+def upsert_result_row(
+    csv_path: str,
+    row: Dict[str, object],
+    columns: Sequence[str] = RESULT_COLUMNS,
+) -> None:
+    """Atomically insert/update one (columns[0], columns[1]) row in the results CSV."""
+    key0, key1 = columns[0], columns[1]
+    records = load_results_csv(csv_path, columns=columns)
+    key = (str(row[key0]), str(row[key1]))
+    records[key] = {col: _format_cell(row.get(col)) for col in columns}
 
     sorted_keys = sorted(
         records.keys(),
@@ -911,7 +1067,7 @@ def upsert_result_row(csv_path: str, row: Dict[str, object]) -> None:
     fd, tmp_path = tempfile.mkstemp(prefix=".siloed_results_", suffix=".csv", dir=out_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as fout:
-            writer = csv.DictWriter(fout, fieldnames=RESULT_COLUMNS)
+            writer = csv.DictWriter(fout, fieldnames=list(columns))
             writer.writeheader()
             for k in sorted_keys:
                 writer.writerow(records[k])
