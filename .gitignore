@@ -35,3 +35,4 @@ data/
 **/partition_outputs/
 
 drc_prediction/siloed_learning/siloed_training/
+drc_prediction/siloed_learning/siloed_training_node/

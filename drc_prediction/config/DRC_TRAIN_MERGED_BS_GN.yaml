@@ -1,6 +1,6 @@
 gpu: 0
-dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set/DRC
-save_path: ./work_dirs/merged_routenet_bs_gn
+dataroot: /home/spedicato/newcas/CircuitNet_datasets/CircuitNet-merged/training_set_30/DRC
+save_path: ./work_dirs/merged_routenet_bs_gn_30
 max_iters: 200000
 ann_file_train: ./files/train_merged.csv
 model_type: RouteNetGroupNorm

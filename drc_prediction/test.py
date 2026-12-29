@@ -63,6 +63,8 @@ def test(CFG):
     run['hparams'] = CFG
     CFG = dict(CFG)
 
+    print(CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", ""))
+
     CFG['ann_file'] = CFG['ann_file_test']
     CFG['test_mode'] = True
     if design_name_target is not None:
@@ -84,6 +86,8 @@ def test(CFG):
     metrics = {k:build_metric(k) for k in CFG['eval_metric']}
     avg_metrics = {k:0 for k in CFG['eval_metric']}
 
+    idd = CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", "").replace(".", "")
+ 
     count = 0
     with tqdm(total=len(dataset)) as bar:
         for feature, label, label_path in dataset:
@@ -106,7 +110,7 @@ def test(CFG):
                     )
 
             if CFG['plot_roc']:
-                save_path = osp.join(CFG['save_path'], 'test_result')
+                save_path = osp.join(CFG['save_path'], f'{idd}', "test_result")
                 if not os.path.exists(save_path):
                     os.makedirs(save_path)
                 file_name = osp.splitext(osp.basename(label_path[0]))[0]
@@ -122,10 +126,14 @@ def test(CFG):
 
     # eval roc&prc
     if CFG['plot_roc']:
+        roc_output_name =f'roc_prc_{CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", "").replace(".", "")}.csv'
+        CFG['roc_output_name'] = roc_output_name
+        save_path = CFG['save_path']
+        CFG['save_path'] = osp.join(CFG['save_path'], f'{idd}')
         roc_metric, prc_numerator = build_roc_prc_metric(**CFG)
         
-
-        csv_file = osp.join(CFG['save_path'], 'roc_prc.csv')
+        CFG['save_path'] = save_path
+        csv_file = osp.join(CFG['save_path'], roc_output_name)
         df = pd.read_csv(csv_file, header=None, names=["threshold", "id", "tn", "fp", "fn", "tp"])
         t = df
         no_negatives      = (t["fp"] == 0) & (t["tn"] == 0)
