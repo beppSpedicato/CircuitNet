@@ -337,7 +337,7 @@ def calculated_score(threshold_idx=None,
 def multi_process_score(out_name=None, threshold=0.0, label_path=None, save_path=None):
     uid = str(uuid.uuid4())
     suid = ''.join(uid.split('-'))
-    temp_path = f'./{suid}'
+    temp_path = f'./tmp/{suid}'
 
     psutil.cpu_percent(None)
     time.sleep(0.5)
@@ -391,8 +391,9 @@ def get_sorted_list(fpr_sum_List,tpr_sum_List):
     return fpr_list, tpr_list
 
 
-def roc_prc(save_path, outname):
-    tpr_sum_List, fpr_sum_List, precision_sum_List = calculate_all(os.path.join(os.getcwd(), save_path, outname))
+
+def roc_prc(save_path):
+    tpr_sum_List, fpr_sum_List, precision_sum_List = calculate_all(os.path.join(os.getcwd(), save_path, 'roc_prc.csv'))
 
     fpr_list, tpr_list = get_sorted_list(fpr_sum_List,tpr_sum_List)
     fpr_list = list(fpr_list)
@@ -470,4 +471,4 @@ def build_roc_prc_metric(threshold=None, dataroot=None, ann_file=None, save_path
     print(os.path.join(dataroot, label_name))
     multi_process_score(out_name=kwargs.get('roc_output_name', 'roc_prc.csv'), threshold=threshold, label_path=os.path.join(dataroot, label_name), save_path=os.path.join('.', save_path))
     
-    return roc_prc(save_path, kwargs.get('roc_output_name', 'roc_prc.csv'))
+    return roc_prc(save_path)

@@ -63,8 +63,6 @@ def test(CFG):
     run['hparams'] = CFG
     CFG = dict(CFG)
 
-    print(CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", ""))
-
     CFG['ann_file'] = CFG['ann_file_test']
     CFG['test_mode'] = True
     if design_name_target is not None:
@@ -86,8 +84,6 @@ def test(CFG):
     metrics = {k:build_metric(k) for k in CFG['eval_metric']}
     avg_metrics = {k:0 for k in CFG['eval_metric']}
 
-    idd = CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", "").replace(".", "")
- 
     count = 0
     with tqdm(total=len(dataset)) as bar:
         for feature, label, label_path in dataset:
@@ -110,7 +106,7 @@ def test(CFG):
                     )
 
             if CFG['plot_roc']:
-                save_path = osp.join(CFG['save_path'], f'{idd}', "test_result")
+                save_path = osp.join(CFG['save_path'], "test_result")
                 if not os.path.exists(save_path):
                     os.makedirs(save_path)
                 file_name = osp.splitext(osp.basename(label_path[0]))[0]
@@ -126,15 +122,11 @@ def test(CFG):
 
     # eval roc&prc
     if CFG['plot_roc']:
-        roc_output_name =f'roc_prc_{CFG["ann_file_test"].replace(".csv", "").replace("/", "").replace("_", "").replace(".", "")}.csv'
-        CFG['roc_output_name'] = roc_output_name
-        save_path = CFG['save_path']
-        CFG['save_path'] = osp.join(CFG['save_path'], f'{idd}')
         roc_metric, prc_numerator = build_roc_prc_metric(**CFG)
         
-        CFG['save_path'] = save_path
-        csv_file = osp.join(CFG['save_path'], roc_output_name)
+        csv_file = osp.join(CFG['save_path'], 'roc_prc.csv')
         df = pd.read_csv(csv_file, header=None, names=["threshold", "id", "tn", "fp", "fn", "tp"])
+        
         t = df
         no_negatives      = (t["fp"] == 0) & (t["tn"] == 0)
         no_positives      = (t["tp"] == 0) & (t["fn"] == 0)
@@ -148,15 +140,15 @@ def test(CFG):
         macro = valid.groupby("threshold")[["fpr", "tpr"]].mean()
         df_filtered = valid.copy()
         accuracy = (df_filtered['tp'].sum() + df_filtered['tn'].sum()) / (df_filtered['tp'].sum() + df_filtered['tn'].sum() + df_filtered['fp'].sum() + df_filtered['fn'].sum())
-        precision = df_filtered['tp'].sum() / (df_filtered['tp'].sum() + df_filtered['fp'].sum())
-
+        f1 = 2 * df_filtered['tp'].sum() / (2 * df_filtered['tp'].sum() + df_filtered['fp'].sum() + df_filtered['fn'].sum())
+        tpr = df_filtered['tp'].sum() / (df_filtered['tp'].sum() + df_filtered['fn'].sum())
+        
         print("\n===> AUC of ROC. {:.4f}".format(roc_metric))
-        print("===> Precision: {:.4f}".format(precision))
-        print(f"===> Accuracy @ label>={CFG['threshold']}: {accuracy:.4f}")
+        print(f"===> Accuracy : {accuracy:.4f}")
         print("===> PRC numerator: {:.4f}".format(prc_numerator))
+        print(f"===> F1 score : {f1:.4f}")
+        print(f"===> TPR : {tpr:.4f}")
 
-        run.track(accuracy, name='Test Accuracy', context={'subset': 'test'})
-        run.track(precision, name='Test Precision', context={'subset': 'test'})
         run.track(df_filtered['tp'].sum(), name='Confusion TP', context={'subset': 'test'})
         run.track(df_filtered['tn'].sum(), name='Confusion TN', context={'subset': 'test'})
         run.track(df_filtered['fp'].sum(), name='Confusion FP', context={'subset': 'test'})
