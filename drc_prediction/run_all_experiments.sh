@@ -4,7 +4,7 @@
 set -e
 
 # Array of configuration IDs
-CONFIGS=('MERGED_BS_GN')
+CONFIGS=('ALL' 'N14' 'N28' 'zero-riscy' 'zero-riscy-a' 'zero-riscy-b' 'nvdla-large' 'vortex-large')
 
 echo "Starting sequential execution of 5 DRC Prediction configurations..."
 echo "Logs will be recorded by Aim."
@@ -19,7 +19,7 @@ for ID in "${CONFIGS[@]}"; do
     # sleep 2  # Add a short pause between training and testing
     
     echo "--> Testing Config ${ID}"
-    python test.py --config-name="DRC_TEST_${ID}"
+    python light_test.py --config-name="DRC_TEST_${ID}"
 
     echo "--> Augmented metrics Config ${ID}"
     # python drc_augmented_metrics.py --config-name="drc_augmented_metrics_${ID}"

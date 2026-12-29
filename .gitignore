@@ -37,3 +37,5 @@ data/
 drc_prediction/siloed_learning/siloed_training/
 drc_prediction/siloed_learning/siloed_training_node/
 drc_prediction/tmp/
+
+uroute/outputs/
