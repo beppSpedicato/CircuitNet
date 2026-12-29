@@ -1,0 +1,15 @@
+defaults:
+  - dataset: circuitnet_drc
+  - model: uroute
+  - train: default
+  - test: default
+  - aim: default
+  - _self_
+
+seed: 42
+gpu_id: 0
+device: cuda:${gpu_id}
+
+paths:
+  output_dir: ${hydra:runtime.output_dir}
+  checkpoint_dir: ${paths.output_dir}/checkpoints

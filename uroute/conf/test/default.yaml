@@ -1,0 +1,8 @@
+checkpoint_path: null           # Obbligatorio in test.py (es. path/to/best_model.pth)
+default_shots: 5
+shot_scaling_list: [1, 2, 3, 4, 5, 6, 7]
+robustness_subsets: 4           # 4 partizioni disgiunte di d_s (Tabella IV)
+gt_threshold: 0.1               # Soglia fissa per binarizzare la ground truth DRC (hotspot >= gt_threshold)
+num_pred_thresholds: 200        # Numero di soglie prediction in [0, 1) usate in test.py (stile drc_prediction)
+threshold_strategy: youden_val  # Validazione in train.py: 'youden_val', 'best_f1_val', 'fixed', oppure float
+fixed_threshold: 0.1            # Validazione in train.py: soglia usata se threshold_strategy='fixed' o fallback

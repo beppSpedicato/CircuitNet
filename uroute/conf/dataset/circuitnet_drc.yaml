@@ -1,0 +1,36 @@
+data_root: /path/to/training_set/DRC
+feature_subdir: feature
+label_subdir: label
+image_size: 256
+
+train_designs:
+  - RISCY-a
+  - RISCY-b
+  - RISCY-FPU-a
+  - RISCY-FPU-b
+  - RISCY
+  - RISCY-FPU
+  - OpenC910-1
+  - Vortex-small
+
+test_designs:
+  - zero-riscy-a
+  - zero-riscy-b
+  - Vortex-large
+  - NVDLA-large
+
+split_ratios:
+  support: 0.6
+  val: 0.2
+  test: 0.2
+
+num_shots_train: 5
+num_workers: 4
+pin_memory: true
+
+augmentation:
+  enabled: true
+  rotate90: true
+  hflip: true
+  vflip: true
+  max_translate_ratio: 0.10

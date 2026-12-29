@@ -1,0 +1,10 @@
+name: uroute
+in_channels_query: 4
+in_channels_support: 5          # 4 feature + 1 label concatenata
+hidden_channels: 64
+num_levels: 4
+norm_type: groupnorm            # Evita covariate shift di BatchNorm su task unseen
+num_groups: 8
+cross_matching_avg: channel     # 'channel' (64->1 stile CBAM) oppure 'spatial'
+normalize_support_sum: true     # Divide per N in Eq. (13) per stabilità su N variabile
+final_activation: clamp         # 'clamp' ([0,1]), 'sigmoid' o 'none'

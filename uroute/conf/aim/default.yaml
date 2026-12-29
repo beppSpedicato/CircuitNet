@@ -1,0 +1,8 @@
+enabled: true
+repo: ./aim_logs
+experiment: uroute_circuitnet_drc
+log_system_params: true
+log_roc_curve: true
+log_confusion_matrix: true
+log_qualitative_maps: true
+num_qualitative_samples: 4
