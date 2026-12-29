@@ -15,13 +15,6 @@ from omegaconf import DictConfig, OmegaConf
 logger = logging.getLogger(__name__)
 
 
-def _unwrap_model(model: nn.Module) -> nn.Module:
-    """Unwrap DDP/DataParallel modules so checkpoints never contain ``module.`` prefixes."""
-    if hasattr(model, "module") and isinstance(model.module, nn.Module):
-        return model.module
-    return model
-
-
 def save_checkpoint(
     filepath: Union[str, os.PathLike],
     iteration: int,
@@ -46,7 +39,7 @@ def save_checkpoint(
 
     checkpoint: Dict[str, Any] = {
         "iteration": int(iteration),
-        "model_state_dict": _unwrap_model(model).state_dict(),
+        "model_state_dict": model.state_dict(),
         "optimizer_state_dict": optimizer.state_dict() if optimizer is not None else None,
         "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
         "task_loss_history": sampler.state_dict() if sampler is not None else None,
@@ -96,7 +89,7 @@ def load_checkpoint(
     # weights_only=False required for PyTorch 2.6+ because payload stores config/metadata
     checkpoint = torch.load(str(target_path), map_location=map_location, weights_only=False)
 
-    _unwrap_model(model).load_state_dict(checkpoint["model_state_dict"])
+    model.load_state_dict(checkpoint["model_state_dict"])
 
     if optimizer is not None and checkpoint.get("optimizer_state_dict") is not None:
         optimizer.load_state_dict(checkpoint["optimizer_state_dict"])
