@@ -32,10 +32,10 @@ def _resolve_repo_path(repo_path: str) -> str:
 class AimLogger:
     """Thin wrapper over ``aim.Run`` providing uniform logging across train and test."""
 
-    def __init__(self, cfg: DictConfig) -> None:
+    def __init__(self, cfg: DictConfig, force_disable: bool = False) -> None:
         self.cfg = cfg
         self.aim_cfg = cfg.aim
-        self.enabled: bool = bool(self.aim_cfg.enabled)
+        self.enabled: bool = bool(self.aim_cfg.enabled) and not bool(force_disable)
         self.log_roc_curve_flag: bool = bool(self.aim_cfg.log_roc_curve)
         self.log_cm_flag: bool = bool(self.aim_cfg.log_confusion_matrix)
         self.log_qual_flag: bool = bool(self.aim_cfg.log_qualitative_maps)
@@ -44,7 +44,10 @@ class AimLogger:
         self._aim_mod: Any = None
 
         if not self.enabled:
-            logger.info("Aim logging disabled via configuration.")
+            if force_disable:
+                logger.debug("Aim logging disabled on non-main process.")
+            else:
+                logger.info("Aim logging disabled via configuration.")
             return
 
         import aim

@@ -57,6 +57,10 @@ python train.py gpu_id=0 \
 # 2. Training completo su GPU 0
 python train.py gpu_id=0 dataset.data_root=/path/to/training_set/DRC
 
+# 2b. Training singolo su 2 GPU in parallelo (DDP con torchrun)
+CUDA_VISIBLE_DEVICES=0,1 torchrun --nproc_per_node=2 train.py \
+  dataset.data_root=/path/to/training_set/DRC
+
 # 3. Training su GPU 1 con override design e nome esperimento Aim
 python train.py gpu_id=1 \
   dataset.data_root=/path/to/training_set/DRC \

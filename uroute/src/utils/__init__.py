@@ -1,4 +1,11 @@
-from .device import resolve_device, seed_everything, setup_runtime
+from .device import (
+    DistributedInfo,
+    cleanup_distributed,
+    init_distributed,
+    resolve_device,
+    seed_everything,
+    setup_runtime,
+)
 from .metrics import (
     aggregate_design_metrics,
     binarize_ground_truth,
@@ -10,6 +17,9 @@ from .checkpoint import load_checkpoint, save_checkpoint
 from .aim_logger import AimLogger
 
 __all__ = [
+    "DistributedInfo",
+    "cleanup_distributed",
+    "init_distributed",
     "resolve_device",
     "seed_everything",
     "setup_runtime",

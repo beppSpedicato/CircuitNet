@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import logging
 import math
 from pathlib import Path
+import random
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.nn.parallel import DistributedDataParallel as DDP
 from omegaconf import DictConfig
 
 from src.datasets import CircuitNetDRCMetaDataset, ImportanceSamplingTaskManager
 from src.utils import (
     AimLogger,
+    DistributedInfo,
     aggregate_design_metrics,
     compute_drc_metrics,
     load_checkpoint,
@@ -65,9 +70,17 @@ class Trainer:
         sampler: ImportanceSamplingTaskManager,
         aim_logger: AimLogger,
         device: torch.device,
+        dist_info: Optional[DistributedInfo] = None,
     ) -> None:
         self.cfg = cfg
-        self.model = model.to(device)
+        self.dist_info = dist_info if dist_info is not None else DistributedInfo()
+        self.is_distributed = bool(self.dist_info.is_distributed)
+        self.rank = int(self.dist_info.rank)
+        self.local_rank = int(self.dist_info.local_rank)
+        self.world_size = int(self.dist_info.world_size)
+        self.is_main_process = bool(self.dist_info.is_main_process)
+
+        self.raw_model = model.to(device)
         self.dataset = dataset
         self.sampler = sampler
         self.aim_logger = aim_logger
@@ -75,6 +88,11 @@ class Trainer:
 
         self.max_iterations = int(cfg.train.max_iterations)
         self.tasks_per_step = int(cfg.train.tasks_per_step)
+        if self.tasks_per_step < self.world_size:
+            raise ValueError(
+                f"train.tasks_per_step ({self.tasks_per_step}) must be >= "
+                f"world_size ({self.world_size}) for DDP training."
+            )
         self.queries_per_task = int(cfg.train.queries_per_task)
         self.num_shots = int(cfg.dataset.num_shots_train)
         self.grad_clip_norm = float(cfg.train.grad_clip_norm)
@@ -83,10 +101,14 @@ class Trainer:
         self.save_interval = int(cfg.train.save_interval)
         self.augment_enabled = bool(cfg.dataset.augmentation.enabled)
 
-        self.checkpoint_dir = Path(str(cfg.paths.checkpoint_dir))
-        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        # Distinct per-rank RNG so DDP ranks draw different episodes/augmentations
+        self.episode_rng = random.Random(int(cfg.seed) + 10007 * self.rank)
 
-        self.optimizer = _build_optimizer(self.model, cfg.train.optimizer)
+        self.checkpoint_dir = Path(str(cfg.paths.checkpoint_dir))
+        if self.is_main_process:
+            self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+
+        self.optimizer = _build_optimizer(self.raw_model, cfg.train.optimizer)
         self.scheduler = _build_scheduler(
             self.optimizer, cfg.train.scheduler, max_iterations=self.max_iterations
         )
@@ -100,7 +122,7 @@ class Trainer:
         if resume_path:
             ckpt = load_checkpoint(
                 filepath=str(resume_path),
-                model=self.model,
+                model=self.raw_model,
                 optimizer=self.optimizer,
                 scheduler=self.scheduler,
                 sampler=self.sampler,
@@ -110,6 +132,18 @@ class Trainer:
             self.best_val_auc = float(ckpt.get("best_val_auc", float("-inf")))
             self.best_threshold = float(ckpt.get("best_threshold", self.best_threshold))
             logger.info("Resuming training from iteration %d.", self.start_iteration)
+
+        if self.is_distributed:
+            if device.type == "cuda":
+                self.model: nn.Module = DDP(
+                    self.raw_model,
+                    device_ids=[self.local_rank],
+                    output_device=self.local_rank,
+                )
+            else:
+                self.model = DDP(self.raw_model)
+        else:
+            self.model = self.raw_model
 
     def _run_validation_for_design(
         self,
@@ -140,7 +174,7 @@ class Trainer:
         with torch.no_grad():
             for query_x, query_y, filenames in val_loader:
                 query_x = query_x.to(self.device, non_blocking=True)
-                preds = self.model(query_x, support)
+                preds = self.raw_model(query_x, support)
 
                 preds_np = preds.detach().cpu().numpy().astype(np.float32)
                 targets_np = query_y.numpy().astype(np.float32)
@@ -215,8 +249,8 @@ class Trainer:
 
     def validate(self, step: int) -> Tuple[float, float, Dict[str, Any]]:
         """Run validation across all training designs' ``d_v`` splits."""
-        was_training = self.model.training
-        self.model.eval()
+        was_training = self.raw_model.training
+        self.raw_model.eval()
         per_design: Dict[str, Dict[str, Any]] = {}
         try:
             for design_name in self.dataset.design_names:
@@ -224,7 +258,7 @@ class Trainer:
                 per_design[design_name] = metrics
         finally:
             if was_training:
-                self.model.train()
+                self.raw_model.train()
 
         agg = aggregate_design_metrics(per_design)
         mean_auc = agg["roc_auc"]
@@ -265,13 +299,14 @@ class Trainer:
 
         logger.info(
             "Starting URoute training: iters=%d..%d, tasks_per_step=%d, queries_per_task=%d, "
-            "shots=%d, device=%s, importance_sampling=%s.",
+            "shots=%d, device=%s, world_size=%d, importance_sampling=%s.",
             self.start_iteration,
             self.max_iterations,
             self.tasks_per_step,
             self.queries_per_task,
             self.num_shots,
             self.device,
+            self.world_size,
             self.sampler.enabled,
         )
 
@@ -280,46 +315,69 @@ class Trainer:
                 num_tasks=self.tasks_per_step,
                 iteration=iteration,
             )
+            local_tasks = sampled_tasks[self.rank :: self.world_size]
 
             self.optimizer.zero_grad(set_to_none=True)
-            task_losses: List[torch.Tensor] = []
-            task_probs: List[float] = []
-            raw_losses: List[float] = []
+            local_records: List[Tuple[str, float, float]] = []
 
-            for design_name, prob_t in sampled_tasks:
+            for idx, (design_name, prob_t) in enumerate(local_tasks):
                 episode = self.dataset.sample_episode(
                     design_name=design_name,
                     num_shots=self.num_shots,
                     num_queries=self.queries_per_task,
                     query_split="test",
                     augment=self.augment_enabled,
+                    rng=self.episode_rng,
                 )
                 query_x = episode["query_x"].to(self.device, non_blocking=True)
                 query_y = episode["query_y"].to(self.device, non_blocking=True)
                 support = episode["support"].to(self.device, non_blocking=True)
 
-                pred = self.model(query_x, support)
-                loss_t = F.mse_loss(pred, query_y)
+                # Accumulate gradients locally; sync via DDP only on the final local task.
+                # Because DDP averages gradients across world_size ranks:
+                #   (1/W) * sum_r sum_{t in r} (W/T) * w_t * grad_t == (1/T) * sum_t w_t * grad_t
+                sync_ctx = (
+                    self.model.no_sync()
+                    if (self.is_distributed and idx < len(local_tasks) - 1)
+                    else nullcontext()
+                )
+                with sync_ctx:
+                    pred = self.model(query_x, support)
+                    loss_t = F.mse_loss(pred, query_y)
+                    weight_t = (1.0 / max(float(prob_t), 1e-12)) if self.sampler.enabled else 1.0
+                    scaled_loss = (loss_t * weight_t) * (
+                        float(self.world_size) / float(self.tasks_per_step)
+                    )
+                    scaled_loss.backward()
 
                 loss_scalar = float(loss_t.detach().item())
-                self.sampler.update(design_name, loss_scalar)
-
-                task_losses.append(loss_t)
-                task_probs.append(prob_t)
-                raw_losses.append(loss_scalar)
-
-            total_loss = self.sampler.compute_weighted_loss(task_losses, task_probs)
-            total_loss.backward()
+                weighted_scalar = loss_scalar * weight_t
+                local_records.append((design_name, loss_scalar, weighted_scalar))
 
             if self.grad_clip_norm > 0.0:
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.grad_clip_norm)
+                torch.nn.utils.clip_grad_norm_(self.raw_model.parameters(), self.grad_clip_norm)
 
             self.optimizer.step()
             self.scheduler.step()
 
-            if iteration % self.log_interval == 0 or iteration == self.start_iteration:
-                mean_mse = float(np.mean(raw_losses))
-                weighted_val = float(total_loss.detach().item())
+            # Keep Importance Sampling buffers identical across all DDP ranks
+            if self.is_distributed:
+                gathered_records: List[List[Tuple[str, float, float]]] = [
+                    [] for _ in range(self.world_size)
+                ]
+                dist.all_gather_object(gathered_records, local_records)
+                all_records = [rec for rank_recs in gathered_records for rec in rank_recs]
+            else:
+                all_records = local_records
+
+            for design_name, loss_scalar, _ in all_records:
+                self.sampler.update(design_name, loss_scalar)
+
+            if self.is_main_process and (
+                iteration % self.log_interval == 0 or iteration == self.start_iteration
+            ):
+                mean_mse = float(np.mean([rec[1] for rec in all_records]))
+                weighted_val = float(np.mean([rec[2] for rec in all_records]))
                 lr_val = float(self.optimizer.param_groups[0]["lr"])
 
                 train_ctx = {"subset": "train"}
@@ -352,48 +410,55 @@ class Trainer:
                 )
 
             if iteration % self.eval_interval == 0 or iteration == self.max_iterations:
-                mean_auc, mean_tau, _ = self.validate(step=iteration)
+                if self.is_distributed:
+                    dist.barrier()
 
-                save_checkpoint(
-                    filepath=last_ckpt_path,
-                    iteration=iteration,
-                    model=self.model,
-                    optimizer=self.optimizer,
-                    scheduler=self.scheduler,
-                    sampler=self.sampler,
-                    best_val_auc=self.best_val_auc if math.isfinite(self.best_val_auc) else 0.0,
-                    best_threshold=self.best_threshold,
-                    cfg=self.cfg,
-                )
+                if self.is_main_process:
+                    mean_auc, mean_tau, _ = self.validate(step=iteration)
 
-                if not math.isnan(mean_auc) and mean_auc > self.best_val_auc:
-                    self.best_val_auc = mean_auc
-                    self.best_threshold = mean_tau
                     save_checkpoint(
-                        filepath=best_ckpt_path,
+                        filepath=last_ckpt_path,
                         iteration=iteration,
-                        model=self.model,
+                        model=self.raw_model,
                         optimizer=self.optimizer,
                         scheduler=self.scheduler,
                         sampler=self.sampler,
-                        best_val_auc=self.best_val_auc,
+                        best_val_auc=self.best_val_auc if math.isfinite(self.best_val_auc) else 0.0,
                         best_threshold=self.best_threshold,
                         cfg=self.cfg,
                     )
-                    saved_best = True
-                    logger.info(
-                        "New best model saved at iter=%d (val roc_auc=%.4f, tau=%.4f).",
-                        iteration,
-                        self.best_val_auc,
-                        self.best_threshold,
-                    )
 
-            if iteration % self.save_interval == 0:
+                    if not math.isnan(mean_auc) and mean_auc > self.best_val_auc:
+                        self.best_val_auc = mean_auc
+                        self.best_threshold = mean_tau
+                        save_checkpoint(
+                            filepath=best_ckpt_path,
+                            iteration=iteration,
+                            model=self.raw_model,
+                            optimizer=self.optimizer,
+                            scheduler=self.scheduler,
+                            sampler=self.sampler,
+                            best_val_auc=self.best_val_auc,
+                            best_threshold=self.best_threshold,
+                            cfg=self.cfg,
+                        )
+                        saved_best = True
+                        logger.info(
+                            "New best model saved at iter=%d (val roc_auc=%.4f, tau=%.4f).",
+                            iteration,
+                            self.best_val_auc,
+                            self.best_threshold,
+                        )
+
+                if self.is_distributed:
+                    dist.barrier()
+
+            if self.is_main_process and iteration % self.save_interval == 0:
                 periodic_path = self.checkpoint_dir / f"ckpt_iter_{iteration}.pth"
                 save_checkpoint(
                     filepath=periodic_path,
                     iteration=iteration,
-                    model=self.model,
+                    model=self.raw_model,
                     optimizer=self.optimizer,
                     scheduler=self.scheduler,
                     sampler=self.sampler,
@@ -402,8 +467,9 @@ class Trainer:
                     cfg=self.cfg,
                 )
 
-        if saved_best and best_ckpt_path.is_file():
-            return best_ckpt_path
-        if last_ckpt_path.is_file():
-            return last_ckpt_path
+        if self.is_main_process:
+            if saved_best and best_ckpt_path.is_file():
+                return best_ckpt_path
+            if last_ckpt_path.is_file():
+                return last_ckpt_path
         return None

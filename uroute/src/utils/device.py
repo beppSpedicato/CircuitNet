@@ -5,12 +5,25 @@ from __future__ import annotations
 import logging
 import os
 import random
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any, Optional, Tuple
 
 import numpy as np
 import torch
+import torch.distributed as dist
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DistributedInfo:
+    """Process-group metadata for single-GPU or multi-GPU DDP training."""
+
+    is_distributed: bool = False
+    rank: int = 0
+    local_rank: int = 0
+    world_size: int = 1
+    is_main_process: bool = True
 
 
 def seed_everything(seed: int) -> None:
@@ -68,3 +81,74 @@ def setup_runtime(cfg: Any) -> torch.device:
     device_str = getattr(cfg, "device", None)
     seed_everything(seed)
     return resolve_device(gpu_id=gpu_id, device_str=device_str)
+
+
+def init_distributed(cfg: Any) -> Tuple[torch.device, DistributedInfo]:
+    """Initialize single-process runtime or PyTorch DDP process group (via ``torchrun``).
+
+    When launched with ``torchrun --nproc_per_node=N train.py ...``, reads
+    ``WORLD_SIZE``, ``RANK``, and ``LOCAL_RANK`` from the environment and selects
+    ``nccl`` (on CUDA) or ``gloo`` (on CPU). All ranks share ``cfg.seed`` so initial
+    weights and Importance Sampling task draws stay synchronized.
+    """
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size <= 1:
+        device = setup_runtime(cfg)
+        return device, DistributedInfo(
+            is_distributed=False,
+            rank=0,
+            local_rank=0,
+            world_size=1,
+            is_main_process=True,
+        )
+
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", str(rank)))
+    device_str = getattr(cfg, "device", None)
+    force_cpu = device_str is not None and str(device_str).strip().lower() == "cpu"
+
+    seed_everything(int(cfg.seed))
+
+    if not force_cpu and torch.cuda.is_available():
+        num_gpus = torch.cuda.device_count()
+        if not (0 <= local_rank < num_gpus):
+            raise ValueError(
+                f"Invalid LOCAL_RANK={local_rank}. Visible CUDA devices: 0..{num_gpus - 1} "
+                f"(count={num_gpus})."
+            )
+        torch.cuda.set_device(local_rank)
+        device = torch.device(f"cuda:{local_rank}")
+        backend = "nccl"
+        gpu_name = torch.cuda.get_device_name(local_rank)
+        logger.info(
+            "DDP rank %d/%d using GPU %s (%s).",
+            rank,
+            world_size,
+            device,
+            gpu_name,
+        )
+    else:
+        device = torch.device("cpu")
+        backend = "gloo"
+        logger.warning(
+            "DDP rank %d/%d running on CPU with backend='gloo'.",
+            rank,
+            world_size,
+        )
+
+    if not dist.is_initialized():
+        dist.init_process_group(backend=backend)
+
+    return device, DistributedInfo(
+        is_distributed=True,
+        rank=rank,
+        local_rank=local_rank,
+        world_size=world_size,
+        is_main_process=(rank == 0),
+    )
+
+
+def cleanup_distributed(dist_info: DistributedInfo) -> None:
+    """Destroy the DDP process group cleanly when running distributed."""
+    if dist_info.is_distributed and dist.is_available() and dist.is_initialized():
+        dist.destroy_process_group()
