@@ -1,0 +1,18 @@
+data_root: /path/to/training_set/DRC
+ann_file: null                  # Optional CSV (feature_rel,label_rel per line, e.g. ../drc_prediction/files/test_merged.csv)
+feature_subdir: feature
+label_subdir: label
+image_size: 256
+
+# Used only when ann_file is null:
+# - list of design names: includes all samples matching those designs (case-insensitive N14/N28)
+# - null or []: includes ALL .npy pairs under data_root/<feature_subdir>
+test_designs:
+  - zero-riscy-a
+  - zero-riscy-b
+  - Vortex-large
+  - NVDLA-large
+
+normalize_label: false          # false: raw CircuitNet labels (DRC/200); true: URoute per-map min-max
+num_workers: 4
+pin_memory: true

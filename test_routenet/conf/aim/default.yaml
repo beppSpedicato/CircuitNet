@@ -1,0 +1,9 @@
+enabled: true
+repo: ./aim_logs
+experiment: routenet_circuitnet_drc
+log_system_params: true
+log_roc_curve: true
+log_confusion_matrix: true
+log_qualitative_maps: true
+num_qualitative_samples: 4
+qualitative_feature_channel: 2  # In 9-ch CircuitNet DRC: ch 2 = RUDY_long (ch 0 = macro_region)
