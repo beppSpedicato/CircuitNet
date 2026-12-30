@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 
 _N28_DESIGN_RE = re.compile(r"^\d{1,5}-(?P<design>.+?)-\d(?:-|$)")
 _N28_PREFIX_RE = re.compile(r"^\d{1,5}-")
-_SEPARATORS = ("-", "_", ".")
 
 
 def extract_design_name(file_path: str) -> Optional[str]:
@@ -46,37 +45,29 @@ def match_design_name(
     file_path: str,
     target_designs: Sequence[str],
 ) -> Optional[str]:
-    """Match a filename to one of ``target_designs`` (case-insensitive).
+    """Match a filename to one of ``target_designs`` via exact case-insensitive name match.
 
-    First attempts an exact case-insensitive match on ``extract_design_name``.
-    If that does not hit a requested design, falls back to longest-name-first
-    prefix matching on the stem (and N28-ID-stripped stem) respecting separator
-    boundaries (``-``, ``_``, ``.``, or end-of-stem) so ``RISCY`` never swallows
-    ``RISCY-a`` or ``RISCY-FPU``.
+    Extracts the design identifier using ``extract_design_name`` (N14 ``<design>_...``
+    or N28 ``<id>-<design>-<macro_count>-...``) and requires an exact case-insensitive
+    match against ``target_designs``. This guarantees N14 base designs (``RISCY``,
+    ``RISCY-FPU``, ``zero-riscy``) never match N28 ``-a``/``-b`` variants (or vice
+    versa) unless those variants are explicitly requested in ``target_designs``.
+
+    If ``extract_design_name`` returns ``None`` (non-standard filename without ``_``
+    or the N28 numeric-macro pattern), falls back only to an exact case-insensitive
+    stem match (never prefix matching across ``-``).
     """
     lookup = {d.lower(): d for d in target_designs}
     extracted = extract_design_name(file_path)
     if extracted is not None:
-        canonical = lookup.get(extracted.lower())
-        if canonical is not None:
-            return canonical
+        return lookup.get(extracted.lower())
 
-    stem = os.path.splitext(os.path.basename(file_path))[0]
-    candidates = [stem.lower()]
+    stem = os.path.splitext(os.path.basename(file_path))[0].lower()
+    if stem in lookup:
+        return lookup[stem]
     stripped = _N28_PREFIX_RE.sub("", stem)
-    if stripped != stem:
-        candidates.append(stripped.lower())
-
-    sorted_designs = sorted(target_designs, key=len, reverse=True)
-    for cand in candidates:
-        for design in sorted_designs:
-            d_low = design.lower()
-            if cand == d_low:
-                return design
-            if cand.startswith(d_low) and len(cand) > len(d_low):
-                next_char = cand[len(d_low)]
-                if next_char in _SEPARATORS:
-                    return design
+    if stripped != stem and stripped in lookup:
+        return lookup[stripped]
     return None
 
 
