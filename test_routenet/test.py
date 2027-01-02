@@ -1,4 +1,4 @@
-"""Hydra entrypoint for standard full-test-set RouteNet evaluation."""
+"""Hydra entrypoint for full-test-set and per-design RouteNet evaluation."""
 
 from __future__ import annotations
 
@@ -24,6 +24,13 @@ def main(cfg: DictConfig) -> None:
         raise ValueError(
             "test.checkpoint_path is required for test.py "
             "(e.g., test.checkpoint_path=/path/to/model_iters_200000.pth)."
+        )
+
+    eval_full = bool(OmegaConf.select(cfg, "test.eval_full", default=True))
+    eval_per_design = bool(OmegaConf.select(cfg, "test.eval_per_design", default=True))
+    if not eval_full and not eval_per_design:
+        raise ValueError(
+            "At least one of test.eval_full or test.eval_per_design must be true."
         )
 
     device = setup_runtime(cfg)

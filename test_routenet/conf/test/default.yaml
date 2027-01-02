@@ -2,5 +2,8 @@ checkpoint_path: null           # Required in test.py (e.g., /path/to/model_iter
 batch_size: 8
 gt_threshold: 0.1               # Fixed threshold to binarize DRC ground truth (hotspot >= gt_threshold)
 num_pred_thresholds: 200        # Prediction threshold sweep in [0, 1) matching uroute & drc_prediction
+eval_full: true                 # Run pooled evaluation over the full test set
+eval_per_design: true           # Run individual evaluation per design identity in the test set
 save_json: true                 # Export test_results.json into Hydra output_dir
+save_plots: true                # Save ROC curve, CM heatmap, and qualitative map PNGs to output_dir
 log_interval: 50                # Log forward-pass progress every N batches (0 disables periodic progress logs)

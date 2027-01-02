@@ -8,12 +8,12 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Subset
 
 logger = logging.getLogger(__name__)
 
@@ -352,6 +352,17 @@ class CircuitNetDRCTestDataset(Dataset):
         )
         return feat, label, rec.filename
 
+    def get_design_names(self) -> List[str]:
+        """Return sorted list of distinct design identities present in ``self.records``."""
+        return sorted({rec.design_name for rec in self.records})
+
+    def get_design_indices(self) -> Dict[str, List[int]]:
+        """Map each distinct design identity (sorted) to its dataset indices in record order."""
+        groups: Dict[str, List[int]] = {}
+        for idx, rec in enumerate(self.records):
+            groups.setdefault(rec.design_name, []).append(idx)
+        return {design: groups[design] for design in sorted(groups.keys())}
+
     def get_dataloader(
         self,
         batch_size: int = 8,
@@ -365,6 +376,28 @@ class CircuitNetDRCTestDataset(Dataset):
         ) and torch.cuda.is_available()
         return DataLoader(
             self,
+            batch_size=int(batch_size),
+            shuffle=False,
+            num_workers=nw,
+            pin_memory=pm,
+            drop_last=False,
+        )
+
+    def get_subset_dataloader(
+        self,
+        indices: Sequence[int],
+        batch_size: int = 8,
+        num_workers: Optional[int] = None,
+        pin_memory: Optional[bool] = None,
+    ) -> DataLoader:
+        """Create a deterministic ``DataLoader`` over a subset of dataset indices."""
+        nw = self.num_workers if num_workers is None else int(num_workers)
+        pm = (
+            self.pin_memory if pin_memory is None else bool(pin_memory)
+        ) and torch.cuda.is_available()
+        subset = Subset(self, [int(i) for i in indices])
+        return DataLoader(
+            subset,
             batch_size=int(batch_size),
             shuffle=False,
             num_workers=nw,
